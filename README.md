@@ -68,7 +68,7 @@ Gemini API キーは **ブラウザには一切渡されません**。ブラウ�
 |---|---|
 | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) で取得した API キー（必須） |
 | `APP_KEYWORD` | アプリ利用時の合言葉（必須・自由な文字列） |
-| `GEMINI_MODEL` | 使用モデル（任意。省略時 `gemini-2.5-flash`） |
+| `GEMINI_MODEL` | 使用モデル（任意。省略時 `gemini-3.8-flash`） |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob のトークン。**手動登録は不要** — Vercel の Storage タブから Blob ストアを作成しプロジェクトに接続すると自動で設定されます |
 
 3. **クラウド同期を有効にする**：Vercel ダッシュボード → プロジェクト → **Storage** タブ → **Create Database** → **Blob** を作成してプロジェクトに Connect → Redeploy。これだけで学習データが Blob に保存されるようになります（未設定でもローカル保存で動作します）

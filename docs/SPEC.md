@@ -19,7 +19,7 @@
 - **バックエンド**：Vercel サーバーレス関数が2つ。
   - `api/generate.js` … Gemini API プロキシ（APIキーを秘匿）。
   - `api/data.js` … クラウド同期（Vercel Blob）。
-- **外部API**：Google Gemini（既定モデル `gemini-2.5-flash`）。
+- **外部API**：Google Gemini（既定モデル `gemini-3.8-flash`）。
 - **永続化**：主にブラウザ `localStorage`。任意でクラウド同期（Vercel Blob）。
 - **ホスティング/デプロイ**：Vercel。main への push で本番デプロイ。
 - **PWA**：`manifest.webmanifest` ＋ `icons/`（ペン先＋原稿行のアイコン）。インストール可能。Service Worker（オフライン）は未実装。
@@ -29,7 +29,7 @@
 |---|---|---|
 | `GEMINI_API_KEY` | Google AI Studio の APIキー。ブラウザには渡さない | 必須 |
 | `APP_KEYWORD` | アプリ利用の「合言葉」。ブラウザが送る keyword と一致判定 | 必須 |
-| `GEMINI_MODEL` | 使用モデル（省略時 `gemini-2.5-flash`） | 任意 |
+| `GEMINI_MODEL` | 使用モデル（省略時 `gemini-3.8-flash`） | 任意 |
 
 ---
 

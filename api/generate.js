@@ -4,11 +4,11 @@
    環境変数:
      GEMINI_API_KEY  … Google AI Studio の API キー（必須）
      APP_KEYWORD     … アプリ利用時の合言葉（必須）
-     GEMINI_MODEL    … 使用モデル（省略時 gemini-2.5-flash） */
+     GEMINI_MODEL    … 使用モデル（省略時 gemini-3.8-flash） */
 
 const crypto = require('crypto');
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.8-flash';
 
 /* 論点（argument）の3原則。各 Body の核となる論点の質を担保する。 */
 const ARGUMENT_PRINCIPLES = `The "argument" must be a NOUN PHRASE that can be dropped straight into the INTRODUCTION as one of the three previewed points (as in "this essay will discuss X, Y, and Z"). It follows these principles:
