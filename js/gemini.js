@@ -148,6 +148,18 @@ async function switchBody2Mode(set, targetMode) {
   return body;
 }
 
+/* 3観点を本文から考え直してもらう（feedback＝学習者の指摘、rejected＝不採用の前回案） */
+async function rethinkArguments(set, feedback, rejected) {
+  const data = await apiCall({
+    mode: 'rethinkArguments', topic: set.topic, stance: set.stance,
+    bodies: set.bodies.map(b => ({ sentences: b.sentences })),
+    current: set.bodies.map(b => b.argument || ''),
+    rejected: rejected || [], feedback,
+  });
+  if (!data || !Array.isArray(data.items) || data.items.length !== 3) throw new Error('観点の再考結果の形式が不正です');
+  return data.items;
+}
+
 async function generateThemes(existingTopics) {
   const data = await apiCall({ mode: 'themes', existingTopics });
   if (!data || !Array.isArray(data.themes)) throw new Error('生成結果の形式が不正です');

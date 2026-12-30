@@ -484,6 +484,51 @@ function normalizeEval(raw) {
   return ev;
 }
 
+/* 学習者が「違う」と感じた3観点を、本文を読み直して考え直すプロンプト */
+function buildRethinkPrompt(topic, stance, paragraphs, current, rejected, feedback) {
+  const list = arr => arr.map((a, i) => `${i + 1}. ${a || '(none)'}`).join('\n');
+  return `You are reviewing the three "arguments" (key points) assigned to the body paragraphs of an EIKEN Grade 1 essay. The learner believes they are WRONG. Re-read each paragraph from scratch and decide what it actually argues.
+
+TOPIC: ${topic}
+STANCE: ${stance === 'agree' ? 'AGREE / YES' : 'DISAGREE / NO'}
+
+BODY PARAGRAPHS:
+1. ${paragraphs[0]}
+2. ${paragraphs[1]}
+3. ${paragraphs[2]}
+
+CURRENT ARGUMENTS (disputed):
+${list(current)}
+${rejected.length ? `\nAN EARLIER RETHINK THE LEARNER DID NOT ACCEPT:\n${list(rejected)}\n` : ''}${feedback ? `\nLEARNER'S COMMENT (may be in Japanese; take it seriously, but the paragraphs remain the source of truth):\n"""${feedback}"""\n` : ''}
+FAITHFULNESS COMES FIRST: each argument must state the point its paragraph really makes (its claim sentence and the reasoning that follows). Never trade accuracy for abstraction or neatness. The three must be clearly distinct from one another.
+${ARGUMENT_PRINCIPLES}
+If a current argument is in fact accurate, you may keep it unchanged and say so.
+
+Also classify each body on two axes, one label each:
+- "layer": one of [${ARG_LAYER_ENS.join(' | ')}]
+- "domain": one of [${ARG_DOMAIN_ENS.join(' | ')}]
+For each body write "reason": one or two sentences IN JAPANESE explaining what was off (or why it is kept).
+
+Return ONLY this JSON with exactly three items in body order:
+{"items":[{"argument":"...","layer":"...","domain":"...","reason":"..."},{...},{...}]}`;
+}
+
+function normalizeRethink(raw) {
+  if (!raw || !Array.isArray(raw.items) || raw.items.length !== 3) return null;
+  const items = raw.items.map(it => {
+    const argument = String((it && it.argument) || '').trim().replace(/[.。]+$/, '').slice(0, 200);
+    const layer = String((it && it.layer) || '').trim().toLowerCase();
+    const domain = String((it && it.domain) || '').trim().toLowerCase();
+    return {
+      argument,
+      layer: ARG_LAYER_ENS.includes(layer) ? layer : null,
+      domain: ARG_DOMAIN_ENS.includes(domain) ? domain : null,
+      reason: String((it && it.reason) || '').trim().slice(0, 500),
+    };
+  });
+  return items.every(i => i.argument && !JA_CHAR_RE.test(i.argument)) ? items : null;
+}
+
 /* 本文から「動詞・コロケーション・イディオム」を抽出するプロンプト */
 function buildVocabPrompt(topic, paragraphs) {
   return `You are an English vocabulary coach for the EIKEN Grade 1 essay.
@@ -780,6 +825,24 @@ module.exports = async (req, res) => {
         evaluation: result.evaluation, arguments: result.arguments,
         axes: result.axes, translations: result.translations,
       });
+    } catch (e) {
+      return res.status(e.status || 502).json({ error: e.message });
+    }
+  }
+
+  if (mode === 'rethinkArguments') {
+    if (typeof topic !== 'string' || !topic.trim() || !['agree', 'disagree'].includes(stance)) {
+      return res.status(400).json({ error: 'topic / stance が不正です' });
+    }
+    const paragraphs = assembleEssay(req.body.bodies);
+    if (!paragraphs) return res.status(400).json({ error: 'bodies が不正です' });
+    const args = v => (Array.isArray(v) ? v.slice(0, 3).map(a => String(a || '').trim().slice(0, 200)) : []);
+    const feedback = String(req.body.feedback || '').trim().slice(0, 500);
+    try {
+      const prompt = buildRethinkPrompt(topic.trim().slice(0, 300), stance, paragraphs, args(req.body.current), args(req.body.rejected), feedback);
+      const items = normalizeRethink(await callGemini(prompt, apiKey, model, 0.4));
+      if (!items) return res.status(502).json({ error: '観点の再考結果の形式が不正です' });
+      return res.status(200).json({ items });
     } catch (e) {
       return res.status(e.status || 502).json({ error: e.message });
     }

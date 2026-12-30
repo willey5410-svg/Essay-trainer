@@ -75,6 +75,7 @@ let state = {
   readingPass: 0,        // 読み上げの現在の周回数
   bodyEdit: null,        // {setId, bodyIdx, vals, error} 色付き部分だけの手直し
   bodyRewrite: null,     // {setId, bodyIdx, text, busy, error} 指定観点での書き直し
+  argRethink: null,      // 3観点の再考モーダル {setId, feedback, items, picks, busy, error}
   switchingBody2: false, // Body 2 の型切り替え中フラグ
 };
 
@@ -295,6 +296,7 @@ function render() {
   if (state.modal === 'bodyEdit') html += modalBodyEdit();
   if (state.modal === 'bodyRewrite') html += modalBodyRewrite();
   if (state.modal === 'pasteEssay') html += modalPasteEssay();
+  if (state.modal === 'argRethink') html += modalArgRethink();
   if (state.modal === 'firstDraft') html += modalFirstDraft();
   if (state.modal === 'drillCell') html += modalDrillCell();
   $app.innerHTML = html;
@@ -601,7 +603,89 @@ function argSummaryCard(set) {
     <p class="hint-text">各観点は Introduction でそのまま3点として並べられる名詞句です。</p>
     <ol class="arg-list">${items}</ol>
     ${introLine}
+    <div class="row"><button class="btn small ghost" data-action="open-arg-rethink" data-id="${esc(set.id)}" ${state.evaluatingSetId === set.id ? 'disabled' : ''}>🤔 観点を再考させる</button></div>
   </div>`;
+}
+
+/* 3観点の再考モーダル：指摘を入力 → 新旧を比較 → 選んだ Body だけ反映 */
+function modalArgRethink() {
+  const r = state.argRethink;
+  if (!r) return '';
+  const set = findSet(r.setId);
+  if (!set) return '';
+  const proposals = r.items ? set.bodies.map((b, i) => {
+    const it = r.items[i];
+    const axis = [argLayerJa(it.layer), argDomainJa(it.domain)].filter(Boolean).join('×');
+    return `<label class="rethink-item">
+      <input type="checkbox" class="rethink-pick" data-body="${i}" ${r.picks[i] ? 'checked' : ''} ${r.busy ? 'disabled' : ''}>
+      <span>
+        <strong>Body ${i + 1}</strong>
+        <span class="rethink-old">現在：${esc(b.argument || '（観点未設定）')}</span>
+        <span class="rethink-new">新案：${esc(it.argument)}</span>
+        ${axis ? `<span class="badge axis">${esc(axis)}</span>` : ''}
+        <span class="rethink-reason">${esc(it.reason)}</span>
+      </span>
+    </label>`;
+  }).join('') : '';
+  return `<div class="overlay" data-action="close-modal">
+    <div class="modal" data-stop>
+      <h3>🤔 3観点を再考させる</h3>
+      <p class="hint-text">Gemini が本文を読み直して3観点を考え直します。違うと感じる点があれば書いてください（任意・日本語OK）。</p>
+      <textarea id="rethinkFeedback" class="memo-input" rows="3" placeholder="例：Body 2 は雇用ではなく教育の話をしている" ${r.busy ? 'disabled' : ''}>${esc(r.feedback)}</textarea>
+      ${proposals}
+      ${r.error ? `<p class="field-error">${esc(r.error)}</p>` : ''}
+      <div class="row">
+        ${r.items ? `<button class="btn" data-action="arg-rethink-apply" ${r.busy ? 'disabled' : ''}>選んだ観点を反映</button>` : ''}
+        <button class="btn${r.items ? ' ghost' : ''}" data-action="arg-rethink-submit" ${r.busy ? 'disabled' : ''}>${r.busy ? 'Gemini が再考中…' : r.items ? 'もう一度考えさせる' : '再考させる'}</button>
+        <button class="btn ghost" data-action="close-modal">キャンセル</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function doRethinkArgs() {
+  const r = state.argRethink;
+  if (!r || r.busy) return;
+  if (requireKeyword('観点の再考には合言葉の入力が必要です')) return;
+  r.busy = true;
+  r.error = null;
+  render();
+  try {
+    const set = findSet(r.setId);
+    const items = await rethinkArguments(set, r.feedback.trim(), r.items ? r.items.map(i => i.argument) : []);
+    if (state.argRethink !== r) return; // 待っている間に閉じられた
+    r.items = items;
+    r.picks = items.map((it, i) => it.argument !== (set.bodies[i].argument || ''));
+  } catch (e) {
+    if (state.argRethink !== r) return;
+    if (e.code === 'UNAUTHORIZED') { authErrorState(); state.argRethink = null; render(); return; }
+    r.error = '再考に失敗しました：' + e.message;
+  }
+  r.busy = false;
+  render();
+}
+
+function applyArgRethink() {
+  const r = state.argRethink;
+  if (!r || !r.items || r.busy) return;
+  const sets = getSets();
+  const set = sets.find(s => s.id === r.setId);
+  if (!set) return;
+  let n = 0;
+  set.bodies.forEach((b, i) => {
+    if (!r.picks[i]) return;
+    const it = r.items[i];
+    b.argument = it.argument;
+    if (it.layer && it.domain) { b.axisLayer = it.layer; b.axisDomain = it.domain; }
+    b.argFixed = true; // 本文を変えるまで、再採点で上書きしない
+    n++;
+  });
+  if (!n) { r.error = '反映する観点を選んでください'; render(); return; }
+  saveSetsList(sets);
+  state.modal = null;
+  state.argRethink = null;
+  state.notice = `${n}件の観点を更新しました。`;
+  render();
 }
 
 /* 採点カード：採点済み／採点中／未採点（採点ボタン表示）の3状態 */
@@ -800,6 +884,7 @@ function snapshotPrev(body) {
    直前状態を prev に退避し、初回だけ「生成直後の原文」を original に退避する。 */
 function beginBodyMutation(body) {
   snapshotPrev(body);
+  delete body.argFixed; // 本文が変わるので、観点は改めて採点に任せる
   if (!body.original) body.original = { argument: body.argument, sentences: body.sentences, ja: body.ja || '', mode: body.mode };
 }
 
@@ -809,6 +894,7 @@ function swapPrev(body) {
   const cur = bodySnapshot(body);
   const p = body.prev;
   body.argument = p.argument;
+  delete body.argFixed;
   body.sentences = p.sentences;
   body.ja = p.ja;
   if (p.jaStale) body.jaStale = true; else delete body.jaStale;
@@ -1303,12 +1389,12 @@ async function runBackgroundEvaluation(setId) {
         s2.evaluation = evaluation;
         // 「この構成の3観点」を本文に合わせて最新化（採点結果に相乗り、追加の呼び出しなし）
         if (Array.isArray(args) && args.length === 3) {
-          args.forEach((a, i) => { if (a && s2.bodies[i]) s2.bodies[i].argument = a; });
+          args.forEach((a, i) => { if (a && s2.bodies[i] && !s2.bodies[i].argFixed) s2.bodies[i].argument = a; });
         }
         // 各観点を2軸（主体×領域）で分類してタグ付け
         if (Array.isArray(axes) && axes.length === 3) {
           axes.forEach((ax, i) => {
-            if (ax && s2.bodies[i]) { s2.bodies[i].axisLayer = ax.layer || null; s2.bodies[i].axisDomain = ax.domain || null; }
+            if (ax && s2.bodies[i] && !s2.bodies[i].argFixed) { s2.bodies[i].axisLayer = ax.layer || null; s2.bodies[i].axisDomain = ax.domain || null; }
           });
         }
         // 和訳も本文（編集後の内容）に合わせて最新化し、「編集前の和訳」の印を外す
@@ -1499,6 +1585,7 @@ $app.addEventListener('click', (ev) => {
     state.modal = null; state.keywordError = null;
     state.bodyEdit = null; state.cellDraft = null;
     state.bodyRewrite = null; state.pasteError = null; state.firstDraft = null;
+    state.argRethink = null;
     render();
   }
   else if (a === 'open-body-edit') {
@@ -1519,6 +1606,13 @@ $app.addEventListener('click', (ev) => {
   }
   else if (a === 'body-edit-save') { applyBodyEdit(); }
   else if (a === 'switch-body2') { doSwitchBody2(el.dataset.target); }
+  else if (a === 'open-arg-rethink') {
+    state.argRethink = { setId: el.dataset.id, feedback: '', items: null, picks: [], busy: false, error: null };
+    state.modal = 'argRethink';
+    render();
+  }
+  else if (a === 'arg-rethink-submit') { doRethinkArgs(); }
+  else if (a === 'arg-rethink-apply') { applyArgRethink(); }
   else if (a === 'open-rewrite-body') {
     const bi = Number(el.dataset.body);
     const set = findSet(state.setId);
@@ -1540,6 +1634,7 @@ $app.addEventListener('click', (ev) => {
     if (body && body.original && confirm('この Body を生成直後の模範解答に戻します。今の編集内容は失われます（「↩️ 直前に戻す」で1回だけ元に戻せます）。よろしいですか？')) {
       snapshotPrev(body); // 直前（編集済み）の状態を退避して「直前に戻す」で復帰できるようにする
       body.argument = body.original.argument;
+      delete body.argFixed;
       body.sentences = body.original.sentences;
       body.ja = body.original.ja;
       delete body.jaStale; // 模範解答の和訳は本文と対応している
@@ -1708,6 +1803,8 @@ $app.addEventListener('input', (ev) => {
   }
   if (ev.target.id === 'dcNote' && state.cellDraft) state.cellDraft.note = ev.target.value;
   if (ev.target.id === 'rewritePointInput' && state.bodyRewrite) state.bodyRewrite.text = ev.target.value;
+  if (ev.target.id === 'rethinkFeedback' && state.argRethink) state.argRethink.feedback = ev.target.value;
+  if (ev.target.classList.contains('rethink-pick') && state.argRethink) state.argRethink.picks[Number(ev.target.dataset.body)] = ev.target.checked;
   // エッセイのメモを自動保存（再描画せず、フォーカスを保つ）
   if (ev.target.id === 'essayMemo') {
     const sets = getSets();
